@@ -1,0 +1,34 @@
+rules_version = '2';
+
+// Continental XI — Firestore security rules.
+// Paste into Firebase console → Firestore Database → Rules, then Publish.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Manager profiles (name, colour, trophy history). Anyone signed in can read
+    // (for the Hall of Legends); only you can write your own.
+    match /users/{uid} {
+      allow read: if request.auth != null;
+      allow write: if request.auth != null && request.auth.uid == uid;
+    }
+
+    // Leagues. Signed-in users can read (needed to look a league up by invite code).
+    // Members can update. A non-member may only add themselves to `members`.
+    match /leagues/{leagueId} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null
+        && request.resource.data.commissioner == request.auth.uid
+        && request.resource.data.members == [request.auth.uid];
+      allow update: if request.auth != null && (
+        request.auth.uid in resource.data.members ||
+        (
+          request.resource.data.members.hasAll(resource.data.members) &&
+          request.resource.data.members.removeAll(resource.data.members).hasOnly([request.auth.uid]) &&
+          request.resource.data.status == 'predraft' &&
+          request.resource.data.commissioner == resource.data.commissioner
+        )
+      );
+      allow delete: if request.auth != null && resource.data.commissioner == request.auth.uid;
+    }
+  }
+}

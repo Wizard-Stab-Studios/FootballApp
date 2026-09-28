@@ -1,0 +1,72 @@
+name: Sync FotMob & deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      sync:
+        description: 'Pull fresh data from FotMob before deploying'
+        type: boolean
+        default: true
+  schedule:
+    # Every 3 hours, plus every 30 minutes during peak match windows (UTC).
+    - cron: '7 */3 * * *'
+    - cron: '*/30 11-22 * * 0,6'
+    - cron: '*/30 17-22 * * 1-5'
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: fotmob-deploy
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.sync)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Fetch data from FotMob
+        run: node scripts/fetch-fotmob.mjs
+        env:
+          FOTMOB_XMAS: ${{ secrets.FOTMOB_XMAS }}
+      - name: Commit updated data
+        run: |
+          git config user.name "fotmob-sync[bot]"
+          git config user.email "fotmob-sync@users.noreply.github.com"
+          git add data
+          if git diff --cached --quiet; then echo "No data changes"; exit 0; fi
+          git commit -m "Update FotMob data $(date -u +'%Y-%m-%d %H:%M UTC')"
+          git push
+
+  deploy:
+    needs: sync
+    # Deploy on pushes, and after syncs (even if FotMob was unreachable, so code changes still ship).
+    if: always() && needs.sync.result != 'cancelled'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+      - name: Build site folder
+        run: |
+          mkdir _site
+          cp -r index.html manifest.webmanifest sw.js .nojekyll css js icons data _site/
+          rm -rf _site/data/cache
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v4

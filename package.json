@@ -1,0 +1,12 @@
+{
+  "name": "continental-xi",
+  "private": true,
+  "type": "module",
+  "description": "Draft fantasy football across the Premier League, LaLiga, Bundesliga, Serie A, Ligue 1 and Süper Lig.",
+  "scripts": {
+    "sync": "node scripts/fetch-fotmob.mjs",
+    "sample": "node scripts/generate-sample-data.mjs",
+    "serve": "npx --yes serve -l 8080 .",
+    "test": "node scripts/test-game.mjs"
+  }
+}

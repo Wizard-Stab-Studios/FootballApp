@@ -56,19 +56,34 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      # Skip quietly (no failure emails) until GitHub Pages is switched on in repo settings.
+      - name: Check GitHub Pages is enabled
+        id: pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh api "repos/${{ github.repository }}/pages" --silent 2>/dev/null; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::GitHub Pages is not enabled (Settings → Pages → Source: GitHub Actions). Skipping deploy."
+          fi
       - uses: actions/checkout@v4
+        if: steps.pages.outputs.enabled == 'true'
         with:
           ref: ${{ github.ref_name }}
       - name: Build site folder
+        if: steps.pages.outputs.enabled == 'true'
         run: |
           mkdir _site
           cp -r index.html manifest.webmanifest sw.js .nojekyll css js icons data _site/
           rm -rf _site/data/cache
       - uses: actions/configure-pages@v5
-        with:
-          enablement: true
+        if: steps.pages.outputs.enabled == 'true'
       - uses: actions/upload-pages-artifact@v3
+        if: steps.pages.outputs.enabled == 'true'
         with:
           path: _site
       - id: deployment
+        if: steps.pages.outputs.enabled == 'true'
         uses: actions/deploy-pages@v4

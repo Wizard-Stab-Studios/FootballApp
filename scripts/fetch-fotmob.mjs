@@ -8,10 +8,9 @@
 //   node scripts/fetch-fotmob.mjs            # full sync
 //   node scripts/fetch-fotmob.mjs --leagues 47,87   # only some leagues (debugging)
 //
-// FotMob has no official public API. This uses the same JSON the fotmob.com website
-// loads. If FotMob changes it, the script falls back to reading the data embedded in
-// the web pages (__NEXT_DATA__). You can also supply a header value FotMob expects via
-// the FOTMOB_XMAS environment variable (repo secret) if their API starts demanding it.
+// FotMob has no official public API. This reads the data FotMob embeds in its public
+// web pages (the __NEXT_DATA__ JSON every browser receives): league pages for fixtures
+// and tables, team pages for squads (refreshed once a day), match pages for player stats.
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -44,7 +43,6 @@ const HEADERS = {
   'Accept-Language': 'en-GB,en;q=0.9',
   Referer: 'https://www.fotmob.com/',
 };
-if (process.env.FOTMOB_XMAS) HEADERS['x-mas'] = process.env.FOTMOB_XMAS;
 
 async function get(url, { json = true, tries = 3 } = {}) {
   for (let attempt = 1; attempt <= tries; attempt++) {
@@ -70,7 +68,8 @@ async function get(url, { json = true, tries = 3 } = {}) {
 async function getNextData(url) {
   const html = await get(url, { json: false });
   if (!html) return null;
-  const m = html.match(/<script id="__NEXT_DATA__" type="application\/json">([\s\S]*?)<\/script>/);
+  // Match the tag whatever its attributes (FotMob added crossorigin="anonymous" in Dec 2026).
+  const m = html.match(/<script[^>]*\bid="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
   if (!m) return null;
   try {
     return JSON.parse(m[1]);
@@ -90,35 +89,18 @@ function findDeep(obj, pred, depth = 0) {
   return null;
 }
 
-async function fetchWithFallback(apiPaths, pageUrl, pred) {
-  for (const p of apiPaths) {
-    const j = await get(BASE + p);
-    if (j && pred(j)) return j;
-  }
-  const nd = await getNextData(pageUrl);
+async function fromPage(url, pred) {
+  const nd = await getNextData(url);
+  if (!nd) log(`  ! no page data at ${url}`);
   return nd ? findDeep(nd, pred) : null;
 }
 
-const fetchLeague = (id) =>
-  fetchWithFallback(
-    [`/api/leagues?id=${id}&ccode3=GBR`, `/api/data/leagues?id=${id}&ccode3=GBR`],
-    `${BASE}/leagues/${id}/overview/league`,
-    (o) => o.details && (o.fixtures || o.matches || o.table)
-  );
+const fetchLeague = (id) => fromPage(`${BASE}/leagues/${id}/overview/league`, (o) => o.details && (o.fixtures || o.matches || o.table));
 
-const fetchTeam = (id) =>
-  fetchWithFallback(
-    [`/api/teams?id=${id}&ccode3=GBR`, `/api/data/teams?id=${id}&ccode3=GBR`],
-    `${BASE}/teams/${id}/squad/team`,
-    (o) => o.details && o.squad
-  );
+const fetchTeam = (id) => fromPage(`${BASE}/teams/${id}/squad/team`, (o) => o.details && o.squad);
 
-const fetchMatch = (id) =>
-  fetchWithFallback(
-    [`/api/matchDetails?matchId=${id}`, `/api/data/matchDetails?matchId=${id}`],
-    `${BASE}/match/${id}`,
-    (o) => o.general && o.content && o.header
-  );
+// FotMob's match links look like /matches/home-vs-away/code#id; the part after # never reaches the server.
+const fetchMatch = (f) => fromPage(`${BASE}${(f.u || `/match/${f.id}`).split('#')[0]}`, (o) => o.general && o.content && o.header);
 
 // ---------------------------------------------------------------- parsing
 
@@ -371,6 +353,7 @@ async function main() {
         hs: st === 'NS' ? null : m.home?.score ?? parseScore(m.status, 'h'),
         as: st === 'NS' ? null : m.away?.score ?? parseScore(m.status, 'a'),
         st,
+        u: m.pageUrl || null,
       });
     }
     log(`  ${table.length} teams, ${matches.length} fixtures`);
@@ -381,15 +364,19 @@ async function main() {
     process.exit(1);
   }
 
-  // Squads
+  // Squads: team pages are ~1 MB each, so only refresh them once a day.
   const players = new Map();
   const teamIdSet = new Set(teams.map((t) => t.id));
+  const squadCache = await readJson(path.join(CACHE, 'squads.json'), {});
   for (const t of teams) {
-    const tj = await fetchTeam(t.id);
-    if (!tj) continue;
-    const squad = squadPlayers(tj);
-    for (const p of squad) players.set(p.id, { ...p, t: t.id, l: t.l });
-    log(`  squad ${t.name}: ${squad.length}`);
+    let squad = squadCache[t.id]?.at > Date.now() - 20 * 3600e3 ? squadCache[t.id].squad : null;
+    if (!squad) {
+      const tj = await fetchTeam(t.id);
+      squad = tj ? squadPlayers(tj) : squadCache[t.id]?.squad;
+      if (tj && squad.length) squadCache[t.id] = { at: Date.now(), squad };
+      log(`  squad ${t.name}: ${squad?.length ?? 'failed'}`);
+    }
+    for (const p of squad || []) players.set(p.id, { ...p, t: t.id, l: t.l });
   }
   if (players.size < 500) {
     console.error(`Only ${players.size} players loaded — refusing to overwrite data.`);
@@ -409,7 +396,7 @@ async function main() {
   );
   log(`Fetching stats for ${toFetch.length} matches`);
   for (const f of toFetch) {
-    const mj = await fetchMatch(f.id);
+    const mj = await fetchMatch(f);
     if (!mj) continue;
     const lines = matchStatLines(mj, f);
     matchCache[f.id] = { final: f.st === 'FT' && !!mj.general?.finished, lines };
@@ -484,7 +471,8 @@ async function main() {
   // Write everything
   await fs.rm(path.join(DATA, 'gw'), { recursive: true, force: true });
   for (const gw of gws) await writeJson(path.join(DATA, 'gw', `${gw}.json`), byGw[gw]);
-  await writeJson(path.join(DATA, 'fixtures.json'), fixtures);
+  await writeJson(path.join(DATA, 'fixtures.json'), fixtures.map(({ u, ...f }) => f));
+  await writeJson(path.join(CACHE, 'squads.json'), squadCache);
   await writeJson(path.join(DATA, 'teams.json'), teams);
   await writeJson(path.join(DATA, 'players.json'), playersOut);
   await writeJson(path.join(CACHE, 'match-lines.json'), matchCache);

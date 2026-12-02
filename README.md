@@ -139,10 +139,9 @@ scripts/generate-sample-data.mjs          demo season
 
 ### About the FotMob data
 
-FotMob has no official public API. The sync reads the same JSON that fotmob.com loads. If that
-fails, it falls back to the data embedded in FotMob's web pages. If FotMob starts requiring
-extra request headers, you can add a repository secret named `FOTMOB_XMAS`, and the script
-will send it as the `x-mas` header. If a sync fails, the previous data stays live and the
+FotMob has no official public API. The sync reads the data FotMob embeds in its public web
+pages: league pages for fixtures and tables, team pages for squads (once a day), and match
+pages for player stats. If FotMob changes its pages, the sync stops with an error. If a sync fails, the previous data stays live and the
 failure shows up in the **Actions** tab. This is an unofficial fan project. Please keep the
 sync schedule reasonable.
 

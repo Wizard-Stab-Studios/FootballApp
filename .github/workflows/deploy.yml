@@ -37,8 +37,6 @@ jobs:
           node-version: 20
       - name: Fetch data from FotMob
         run: node scripts/fetch-fotmob.mjs
-        env:
-          FOTMOB_XMAS: ${{ secrets.FOTMOB_XMAS }}
       - name: Commit updated data
         run: |
           git config user.name "fotmob-sync[bot]"

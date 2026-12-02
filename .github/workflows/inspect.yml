@@ -1,0 +1,13 @@
+name: Inspect FotMob pages (temporary)
+on:
+  push:
+    paths: ['scripts/inspect-fotmob-pages.mjs', '.github/workflows/inspect.yml']
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: node scripts/inspect-fotmob-pages.mjs

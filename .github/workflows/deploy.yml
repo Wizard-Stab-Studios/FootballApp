@@ -9,12 +9,11 @@ on:
         description: 'Pull fresh data from FotMob before deploying'
         type: boolean
         default: true
-  # Scheduled sync paused: since 2026-12-01 FotMob answers the sync's requests with
-  # 401 Unauthorized, so every run failed. Restore once there is a working data source.
-  # schedule:
-  #   - cron: '7 */3 * * *'
-  #   - cron: '*/30 11-22 * * 0,6'
-  #   - cron: '*/30 17-22 * * 1-5'
+  schedule:
+    # Every 3 hours, plus every 30 minutes during peak match windows (UTC).
+    - cron: '7 */3 * * *'
+    - cron: '*/30 11-22 * * 0,6'
+    - cron: '*/30 17-22 * * 1-5'
 
 permissions:
   contents: write
